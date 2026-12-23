@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/kontrolplane/lekture/internal/deck"
 	"github.com/kontrolplane/lekture/internal/meta"
 	"github.com/kontrolplane/lekture/internal/model"
@@ -15,26 +15,26 @@ import (
 // press replays a vhs key directive against the model.
 func press(t *testing.T, m model.Model, directive string) model.Model {
 	t.Helper()
-	var msg tea.KeyMsg
+	var msg tea.KeyPressMsg
 	switch directive {
 	case "Right":
-		msg = tea.KeyMsg{Type: tea.KeyRight}
+		msg = tea.KeyPressMsg{Code: tea.KeyRight}
 	case "Left":
-		msg = tea.KeyMsg{Type: tea.KeyLeft}
+		msg = tea.KeyPressMsg{Code: tea.KeyLeft}
 	case "Tab":
-		msg = tea.KeyMsg{Type: tea.KeyTab}
+		msg = tea.KeyPressMsg{Code: tea.KeyTab}
 	case "Enter":
-		msg = tea.KeyMsg{Type: tea.KeyEnter}
+		msg = tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "Escape":
-		msg = tea.KeyMsg{Type: tea.KeyEsc}
+		msg = tea.KeyPressMsg{Code: tea.KeyEscape}
 	case "Ctrl+E":
-		msg = tea.KeyMsg{Type: tea.KeyCtrlE}
+		msg = tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}
 	case "Ctrl+N":
-		msg = tea.KeyMsg{Type: tea.KeyCtrlN}
+		msg = tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl}
 	case "Ctrl+P":
-		msg = tea.KeyMsg{Type: tea.KeyCtrlP}
+		msg = tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl}
 	case "Shift+G":
-		msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("G")}
+		msg = tea.KeyPressMsg{Code: 'g', ShiftedCode: 'G', Mod: tea.ModShift, Text: "G"}
 	default:
 		t.Fatalf("unhandled directive %q", directive)
 	}
@@ -44,7 +44,7 @@ func press(t *testing.T, m model.Model, directive string) model.Model {
 
 func typeRunes(m model.Model, s string) model.Model {
 	for _, r := range s {
-		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		next, _ := m.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 		m = next.(model.Model)
 	}
 	return m
@@ -81,10 +81,10 @@ func TestScreenshotTapeLandsOnIntendedSlides(t *testing.T) {
 	if got := heading(d.Slides[slideOf(t, m)].RawMarkdown); got != "what this deck covers" {
 		t.Errorf("reveal.png would capture %q, want \"what this deck covers\"", got)
 	}
-	if view := m.View(); !strings.Contains(view, "(2/3)") {
+	if view := m.View().Content; !strings.Contains(view, "(2/3)") {
 		t.Errorf("reveal.png should show a partial reveal counter")
 	}
-	if view := m.View(); strings.Contains(view, "configuring") {
+	if view := m.View().Content; strings.Contains(view, "configuring") {
 		t.Error("reveal.png should not show the final reveal's content")
 	}
 
@@ -117,7 +117,7 @@ func TestScreenshotTapeLandsOnIntendedSlides(t *testing.T) {
 
 	// Screenshot 5: the keymap overlay.
 	m = typeRunes(m, "?")
-	if !strings.Contains(m.View(), "Keybindings") {
+	if !strings.Contains(m.View().Content, "Keybindings") {
 		t.Error("help.png would not capture the keymap overlay")
 	}
 }
@@ -127,7 +127,7 @@ var pagingRe = regexp.MustCompile(`(\d+) / \d+`)
 
 func slideOf(t *testing.T, m model.Model) int {
 	t.Helper()
-	match := pagingRe.FindStringSubmatch(stripANSI(m.View()))
+	match := pagingRe.FindStringSubmatch(stripANSI(m.View().Content))
 	if match == nil {
 		t.Fatal("no slide counter in the status bar")
 	}

@@ -122,3 +122,27 @@ func TestHardWrapKeepsContent(t *testing.T) {
 		}
 	}
 }
+
+// TestOpeningHeadingKeepsMargin guards the trim after rendering: glamour
+// writes the document margin as plain spaces, so trimming all leading
+// whitespace would pull a slide's first line left of the text under it.
+func TestOpeningHeadingKeepsMargin(t *testing.T) {
+	slides := parser.ParseContent("## a heading\n\nsome text under it\n")
+	r := New(t.TempDir(), 80, 24, "", "#a6da95")
+	out, err := r.RenderSlide(slides[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	margin := func(text string) int {
+		for _, line := range strings.Split(xansi.Strip(out), "\n") {
+			if i := strings.Index(line, text); i >= 0 {
+				return i
+			}
+		}
+		t.Fatalf("%q not rendered:\n%s", text, xansi.Strip(out))
+		return 0
+	}
+	if h, p := margin("a heading"), margin("some text"); h != p {
+		t.Errorf("heading starts at column %d, the text under it at %d", h, p)
+	}
+}

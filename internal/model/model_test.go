@@ -4,9 +4,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/kontrolplane/lekture/internal/meta"
 	"github.com/kontrolplane/lekture/internal/parser"
@@ -25,24 +26,25 @@ func newModel(t *testing.T, markdowns ...string) Model {
 	return New(parser.ParseContent(rest), t.TempDir(), m)
 }
 
-func key(s string) tea.KeyMsg {
+func key(s string) tea.KeyPressMsg {
 	switch s {
 	case "esc":
-		return tea.KeyMsg{Type: tea.KeyEsc}
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
 	case "enter":
-		return tea.KeyMsg{Type: tea.KeyEnter}
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "backspace":
-		return tea.KeyMsg{Type: tea.KeyBackspace}
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	case "up":
-		return tea.KeyMsg{Type: tea.KeyUp}
+		return tea.KeyPressMsg{Code: tea.KeyUp}
 	case "tab":
-		return tea.KeyMsg{Type: tea.KeyTab}
+		return tea.KeyPressMsg{Code: tea.KeyTab}
 	case "space":
-		return tea.KeyMsg{Type: tea.KeySpace}
+		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
 	case "ctrl+e":
-		return tea.KeyMsg{Type: tea.KeyCtrlE}
+		return tea.KeyPressMsg{Code: 'e', Mod: tea.ModCtrl}
 	}
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+	r, _ := utf8.DecodeRuneInString(s)
+	return tea.KeyPressMsg{Code: r, Text: s}
 }
 
 func send(m Model, keys ...string) Model {
@@ -138,12 +140,12 @@ func TestSearchCyclesBothDirections(t *testing.T) {
 		t.Fatalf("results = %v, want 3", m.searchResults)
 	}
 	start := m.searchIdx
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlN})
+	next, _ := m.Update(tea.KeyPressMsg{Code: 'n', Mod: tea.ModCtrl})
 	m = next.(Model)
 	if m.searchIdx == start {
 		t.Error("ctrl+n did not advance")
 	}
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	next, _ = m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	m = next.(Model)
 	if m.searchIdx != start {
 		t.Errorf("ctrl+p did not return to %d, got %d", start, m.searchIdx)
@@ -188,7 +190,7 @@ func TestHelpOverlayToggles(t *testing.T) {
 func TestViewIsExactlyTerminalSize(t *testing.T) {
 	m := newModel(t, "# a\n\nsome body text", "# b")
 	m = m.WithSize(80, 24)
-	out := m.View()
+	out := m.View().Content
 	lines := strings.Split(out, "\n")
 	if len(lines) != 24 {
 		t.Errorf("View produced %d lines, want 24", len(lines))
@@ -202,8 +204,8 @@ func TestPagingFormatCannotEmitGarbage(t *testing.T) {
 	}
 	mm.Defaults()
 	m := New(parser.ParseContent(rest), t.TempDir(), mm).WithSize(80, 24)
-	if strings.Contains(m.View(), "%!") {
-		t.Errorf("status bar rendered a format error:\n%s", m.View())
+	if strings.Contains(m.View().Content, "%!") {
+		t.Errorf("status bar rendered a format error:\n%s", m.View().Content)
 	}
 }
 
@@ -215,8 +217,8 @@ func TestBadThemeSurfacesAsWarning(t *testing.T) {
 		t.Fatal("expected a warning about the theme")
 	}
 	m = m.WithSize(80, 24)
-	if !strings.Contains(m.View(), "theme") {
-		t.Errorf("status bar did not mention the theme problem:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "theme") {
+		t.Errorf("status bar did not mention the theme problem:\n%s", m.View().Content)
 	}
 }
 
@@ -337,7 +339,7 @@ func TestStatusBarKeepsPositionOnNarrowTerminal(t *testing.T) {
 		HeadingColor: "#a6da95",
 	}
 	m := New(parser.ParseContent("# a\n---\n# b"), t.TempDir(), mm).WithSize(30, 10)
-	lines := strings.Split(m.View(), "\n")
+	lines := strings.Split(m.View().Content, "\n")
 	status := lines[len(lines)-1]
 	if !strings.Contains(status, "1/2") {
 		t.Errorf("slide position was dropped from a narrow status bar: %q", status)
@@ -410,18 +412,18 @@ func TestJumpsResetReveal(t *testing.T) {
 
 func TestRevealIndicatorInStatusBar(t *testing.T) {
 	m := revealDeck(t)
-	if got := m.View(); !strings.Contains(got, "(1/3)") {
+	if got := m.View().Content; !strings.Contains(got, "(1/3)") {
 		t.Errorf("expected a reveal indicator in the status bar")
 	}
 	m = send(m, "l")
-	if got := m.View(); !strings.Contains(got, "(2/3)") {
+	if got := m.View().Content; !strings.Contains(got, "(2/3)") {
 		t.Errorf("reveal indicator did not advance")
 	}
 }
 
 func TestRevealShowsOnlyRevealedContent(t *testing.T) {
 	m := revealDeck(t)
-	first := m.View()
+	first := m.View().Content
 	if !strings.Contains(first, "a") {
 		t.Error("first reveal should show its own content")
 	}
@@ -429,7 +431,7 @@ func TestRevealShowsOnlyRevealedContent(t *testing.T) {
 		t.Error("first reveal leaked later content")
 	}
 	m = send(m, "l", "l")
-	if !strings.Contains(m.View(), "c") {
+	if !strings.Contains(m.View().Content, "c") {
 		t.Error("final reveal should show all content")
 	}
 }
@@ -445,7 +447,7 @@ func TestRevealClampedAfterReload(t *testing.T) {
 	if m.currentStep != 0 {
 		t.Errorf("step = %d after reload to a shorter slide, want 0", m.currentStep)
 	}
-	if m.View() == "" {
+	if m.View().Content == "" {
 		t.Error("expected a rendered view")
 	}
 }
@@ -485,7 +487,7 @@ func TestTrimToContentLeavesBlankSlideAlone(t *testing.T) {
 // space left of the text and right of it may differ by at most one cell.
 func TestCenterAlignCentersVisibleContent(t *testing.T) {
 	m := New(parser.ParseContent("short\n"), t.TempDir(), meta.Meta{Align: "center", Paging: "%d / %d", HeadingColor: "#a6da95"}).WithSize(160, 30)
-	view := m.View()
+	view := m.View().Content
 	for _, line := range strings.Split(view, "\n") {
 		plain := ansi.Strip(line)
 		if !strings.Contains(plain, "short") {
@@ -517,11 +519,11 @@ func TestSelectedBlockIsMarkedAndFollowsTab(t *testing.T) {
 	md := "# a\n\n```bash\necho one\n```\n\ntext between\n\n```bash\necho two \\\\\n  --flag\n```\n"
 	m := New(parser.ParseContent(md), t.TempDir(), meta.Meta{Paging: "%d/%d", Align: "top-left", HeadingColor: "#a6da95"}).WithSize(80, 24)
 
-	if got := markedLines(m.View()); len(got) != 1 || got[0] != "echo one" {
+	if got := markedLines(m.View().Content); len(got) != 1 || got[0] != "echo one" {
 		t.Fatalf("first block should be marked, got %q", got)
 	}
 	m = send(m, "tab")
-	got := markedLines(m.View())
+	got := markedLines(m.View().Content)
 	if len(got) != 2 || !strings.HasPrefix(got[0], "echo two") || got[1] != "--flag" {
 		t.Fatalf("every line of the second block should be marked, got %q", got)
 	}
@@ -530,7 +532,7 @@ func TestSelectedBlockIsMarkedAndFollowsTab(t *testing.T) {
 func TestSingleBlockIsMarked(t *testing.T) {
 	md := "# a\n\n```bash\necho one\n```\n"
 	m := New(parser.ParseContent(md), t.TempDir(), meta.Meta{Paging: "%d/%d", Align: "top-left", HeadingColor: "#a6da95"}).WithSize(80, 24)
-	if got := markedLines(m.View()); len(got) != 1 || got[0] != "echo one" {
+	if got := markedLines(m.View().Content); len(got) != 1 || got[0] != "echo one" {
 		t.Fatalf("a lone runnable block should be marked, got %q", got)
 	}
 }
@@ -546,8 +548,8 @@ func TestIdenticalBlocksAreToldApartByPosition(t *testing.T) {
 		}
 		return -1
 	}
-	before := lineOf(m.View())
-	after := lineOf(send(m, "tab").View())
+	before := lineOf(m.View().Content)
+	after := lineOf(send(m, "tab").View().Content)
 	if before < 0 || after <= before {
 		t.Fatalf("marker should move down to the second block: line %d, then %d", before, after)
 	}
@@ -564,7 +566,7 @@ func TestMarkerDoesNotMoveTheCode(t *testing.T) {
 		}
 		return -1
 	}
-	marked, unmarked := col(m.View(), "echo one"), col(send(m, "tab").View(), "echo one")
+	marked, unmarked := col(m.View().Content, "echo one"), col(send(m, "tab").View().Content, "echo one")
 	if marked < 0 || marked != unmarked {
 		t.Fatalf("code column changed with the marker: %d marked, %d unmarked", marked, unmarked)
 	}
@@ -595,7 +597,7 @@ func TestExecOverlayCountsWrappedLines(t *testing.T) {
 		}
 	}
 
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "╰") || !strings.Contains(view, "esc to dismiss") {
 		t.Error("the full view cut off the bottom of the panel")
 	}
@@ -611,14 +613,14 @@ func TestSelectionSkipsBlocksThatCannotRun(t *testing.T) {
 	if got := m.selectedBlock(); got != 1 {
 		t.Fatalf("selected block = %d, want the first runnable one (1)", got)
 	}
-	if got := markedLines(m.View()); len(got) != 1 || got[0] != "echo one" {
+	if got := markedLines(m.View().Content); len(got) != 1 || got[0] != "echo one" {
 		t.Fatalf("marker should be on the first command, got %q", got)
 	}
 	m = send(m, "tab")
 	if got := m.selectedBlock(); got != 3 {
 		t.Fatalf("after tab selected block = %d, want the next runnable one (3)", got)
 	}
-	if got := markedLines(m.View()); len(got) != 1 || got[0] != "echo two" {
+	if got := markedLines(m.View().Content); len(got) != 1 || got[0] != "echo two" {
 		t.Fatalf("marker should move to the second command, got %q", got)
 	}
 	m = send(m, "tab")
@@ -632,10 +634,10 @@ func TestSelectionSkipsBlocksThatCannotRun(t *testing.T) {
 func TestOneRunnableBlockIsMarked(t *testing.T) {
 	md := "# a\n\n```bash\necho one\n```\n\n```text\na diagram\n```\n"
 	m := New(parser.ParseContent(md), t.TempDir(), meta.Meta{Paging: "%d/%d", Align: "top-left", HeadingColor: "#a6da95"}).WithSize(80, 24)
-	if got := markedLines(m.View()); len(got) != 1 || got[0] != "echo one" {
+	if got := markedLines(m.View().Content); len(got) != 1 || got[0] != "echo one" {
 		t.Fatalf("the only runnable block should be marked, got %q", got)
 	}
-	if got := markedLines(send(m, "tab").View()); len(got) != 1 || got[0] != "echo one" {
+	if got := markedLines(send(m, "tab").View().Content); len(got) != 1 || got[0] != "echo one" {
 		t.Fatalf("tab must not move the marker to the diagram, got %q", got)
 	}
 }
@@ -643,7 +645,7 @@ func TestOneRunnableBlockIsMarked(t *testing.T) {
 func TestNoMarkerWhenNothingCanRun(t *testing.T) {
 	md := "# a\n\n```text\none\n```\n\n```yaml\ntwo: 2\n```\n"
 	m := New(parser.ParseContent(md), t.TempDir(), meta.Meta{Paging: "%d/%d", Align: "top-left", HeadingColor: "#a6da95"}).WithSize(80, 24)
-	if got := markedLines(m.View()); len(got) != 0 {
+	if got := markedLines(m.View().Content); len(got) != 0 {
 		t.Fatalf("nothing runnable, nothing to mark, got %q", got)
 	}
 }
@@ -875,10 +877,10 @@ func position(t *testing.T, view, text string) (row, col int) {
 
 func TestRevealsDoNotMoveACenteredSlide(t *testing.T) {
 	m := centeredRevealDeck(t)
-	row0, col0 := position(t, m.View(), "title")
+	row0, col0 := position(t, m.View().Content, "title")
 	for step := 1; step < 3; step++ {
 		m = send(m, "l")
-		if row, col := position(t, m.View(), "title"); row != row0 || col != col0 {
+		if row, col := position(t, m.View().Content, "title"); row != row0 || col != col0 {
 			t.Errorf("reveal %d moved the heading from (%d,%d) to (%d,%d)", step+1, row0, col0, row, col)
 		}
 	}
@@ -893,13 +895,13 @@ func TestSlideThatIsCutOffSaysSo(t *testing.T) {
 	if m.rowsCutOff() == 0 {
 		t.Fatal("a 40 item list does not fit 24 rows")
 	}
-	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
 	if status := lines[len(lines)-1]; !strings.Contains(status, "cut off") {
 		t.Errorf("the status bar should say the slide is cut off: %q", status)
 	}
 
 	m = m.WithSize(80, 60)
-	lines = strings.Split(ansi.Strip(m.View()), "\n")
+	lines = strings.Split(ansi.Strip(m.View().Content), "\n")
 	if status := lines[len(lines)-1]; strings.Contains(status, "cut off") {
 		t.Errorf("a slide that fits must not be reported: %q", status)
 	}
@@ -949,7 +951,7 @@ func TestTimerStartsWhenTheTalkDoes(t *testing.T) {
 	if got := m.timerText(m.timerStart.Add(3725 * time.Second)); got != "1:02:05" {
 		t.Errorf("timer = %q, want 1:02:05", got)
 	}
-	lines := strings.Split(ansi.Strip(m.View()), "\n")
+	lines := strings.Split(ansi.Strip(m.View().Content), "\n")
 	if status := lines[len(lines)-1]; !strings.Contains(status, "0:0") {
 		t.Errorf("the status bar should show the timer: %q", status)
 	}
@@ -964,8 +966,13 @@ func TestTimerStartsWhenTheTalkDoes(t *testing.T) {
 
 func TestNoTimerByDefault(t *testing.T) {
 	m := newModel(t, "# one", "# two").WithSize(80, 24)
-	if m.Init() != nil {
-		t.Error("a deck without a timer should not tick")
+	// Init still asks for the background color, so look at what it sends:
+	// a timer would arrive batched with that request.
+	if cmd := m.Init(); cmd != nil {
+		switch msg := cmd().(type) {
+		case tea.BatchMsg, clockTickMsg:
+			t.Errorf("a deck without a timer should not tick, Init sent %T", msg)
+		}
 	}
 	if got := m.timerText(time.Now()); got != "" {
 		t.Errorf("unexpected timer %q", got)

@@ -3,10 +3,10 @@ package export
 import (
 	"html/template"
 
-	"github.com/alecthomas/chroma/v2"
-	chromahtml "github.com/alecthomas/chroma/v2/formatters/html"
-	"github.com/alecthomas/chroma/v2/lexers"
-	"github.com/alecthomas/chroma/v2/styles"
+	"github.com/alecthomas/chroma/v3"
+	chromahtml "github.com/alecthomas/chroma/v3/formatters/html"
+	"github.com/alecthomas/chroma/v3/lexers"
+	"github.com/alecthomas/chroma/v3/styles"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/renderer"
@@ -65,7 +65,7 @@ func (r *codeRenderer) render(w util.BufWriter, source []byte, node ast.Node, en
 	}
 	lexer = chroma.Coalesce(lexer)
 
-	iterator, err := lexer.Tokenise(nil, string(code))
+	iterator, err := lexer.Tokenise(string(code))
 	if err != nil {
 		// Fall back to escaped plain text rather than failing the export.
 		w.WriteString("<pre><code>")
