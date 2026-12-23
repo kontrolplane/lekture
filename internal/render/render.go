@@ -9,9 +9,9 @@ import (
 
 	xansi "github.com/charmbracelet/x/ansi"
 
-	"github.com/charmbracelet/glamour"
-	"github.com/charmbracelet/glamour/ansi"
-	"github.com/charmbracelet/glamour/styles"
+	"charm.land/glamour/v2"
+	"charm.land/glamour/v2/ansi"
+	"charm.land/glamour/v2/styles"
 	"github.com/kontrolplane/lekture/internal/image"
 	"github.com/kontrolplane/lekture/internal/parser"
 	"github.com/kontrolplane/lekture/internal/theme"
@@ -272,10 +272,9 @@ func loadBaseStyle(themePath, baseDir string) (*ansi.StyleConfig, error) {
 	return style, nil
 }
 
-// autoStyle returns the default dark or light style based on terminal background.
+// autoStyle returns the default style: glamour's dark style, which is also
+// glamour's own default. A copy is returned so it can be customized.
 func autoStyle() *ansi.StyleConfig {
-	// glamour.WithAutoStyle() picks dark/light internally. We replicate the
-	// logic here so we get a mutable StyleConfig to customize.
 	s := styles.DarkStyleConfig
 	return &s
 }

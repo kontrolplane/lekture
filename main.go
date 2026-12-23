@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/kontrolplane/lekture/internal/deck"
 	"github.com/kontrolplane/lekture/internal/export"
 	"github.com/kontrolplane/lekture/internal/meta"
@@ -151,7 +151,7 @@ func runPresent() error {
 	}
 
 	m := model.New(d.Slides, d.BaseDir, d.Meta)
-	opts := []tea.ProgramOption{tea.WithAltScreen()}
+	var opts []tea.ProgramOption
 
 	if d.Path == "" {
 		// stdin was the deck, so reopen the terminal for key input.

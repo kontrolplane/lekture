@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image/color"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -13,8 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 	codeexec "github.com/kontrolplane/lekture/internal/exec"
 	"github.com/kontrolplane/lekture/internal/meta"
@@ -22,31 +23,47 @@ import (
 	"github.com/kontrolplane/lekture/internal/render"
 )
 
-// Styles are defined as package-level variables for reuse across renders.
-var (
-	statusStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.AdaptiveColor{Light: "#666666", Dark: "#888888"}).
-			Padding(0, 1)
+// styles holds the status bar and panel styles. Their colors depend on
+// whether the terminal background is dark, which Bubble Tea reports in a
+// message after startup, so they are rebuilt when that message arrives.
+type styles struct {
+	status      lipgloss.Style
+	execBorder  lipgloss.Style
+	execTitle   lipgloss.Style
+	execDim     lipgloss.Style
+	execCommand lipgloss.Style
+	warning     lipgloss.Style
+	searchError lipgloss.Style
+}
 
-	execBorderStyle = lipgloss.NewStyle().
+func newStyles(dark bool) styles {
+	pick := lipgloss.LightDark(dark)
+	hex := func(onLight, onDark string) color.Color {
+		return pick(lipgloss.Color(onLight), lipgloss.Color(onDark))
+	}
+	return styles{
+		status: lipgloss.NewStyle().
+			Foreground(hex("#666666", "#888888")).
+			Padding(0, 1),
+		execBorder: lipgloss.NewStyle().
 			Border(lipgloss.RoundedBorder()).
-			BorderForeground(lipgloss.AdaptiveColor{Light: "#555555", Dark: "#555555"}).
-			Padding(1, 3)
-
-	execTitleStyle = lipgloss.NewStyle().
+			BorderForeground(hex("#555555", "#555555")).
+			Padding(1, 3),
+		execTitle: lipgloss.NewStyle().
 			Bold(true).
-			Foreground(lipgloss.AdaptiveColor{Light: "#333333", Dark: "#cccccc"})
-
-	execDimStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.AdaptiveColor{Light: "#999999", Dark: "#666666"})
-
-	execCommandStyle = lipgloss.NewStyle().
-				Foreground(lipgloss.AdaptiveColor{Light: "#333333", Dark: "#cccccc"})
-
-	warningStyle = lipgloss.NewStyle().
-			Foreground(lipgloss.AdaptiveColor{Light: "#b36b00", Dark: "#e5a44c"}).
-			Padding(0, 1)
-)
+			Foreground(hex("#333333", "#cccccc")),
+		execDim: lipgloss.NewStyle().
+			Foreground(hex("#999999", "#666666")),
+		execCommand: lipgloss.NewStyle().
+			Foreground(hex("#333333", "#cccccc")),
+		warning: lipgloss.NewStyle().
+			Foreground(hex("#b36b00", "#e5a44c")).
+			Padding(0, 1),
+		searchError: lipgloss.NewStyle().
+			Foreground(hex("#cc0000", "#ff6666")).
+			Padding(0, 1),
+	}
+}
 
 // topPad is the number of blank rows kept above top-left aligned content.
 const topPad = 2
@@ -124,6 +141,9 @@ type Model struct {
 	height      int
 	renderer    *render.Renderer
 	meta        meta.Meta
+	// styles are the colors for the status bar and panels, picked for the
+	// terminal's background. Dark is assumed until the terminal says.
+	styles styles
 
 	// Numeric prefix buffer for vim-style commands
 	numBuf   string
@@ -185,6 +205,7 @@ func New(slides []parser.Slide, baseDir string, m meta.Meta) Model {
 		slides:    slides,
 		renderer:  r,
 		meta:      m,
+		styles:    newStyles(true),
 		allowExec: true,
 	}
 	if err := r.ThemeError(); err != nil {
@@ -213,12 +234,13 @@ func (m Model) WithExec(allow bool) Model {
 	return m
 }
 
-// Init satisfies tea.Model. No initial command is needed.
+// Init satisfies tea.Model. It asks the terminal for its background color,
+// so the status bar and panels can match it, and starts the timer.
 func (m Model) Init() tea.Cmd {
 	if m.meta.Timer != meta.TimerOff {
-		return clockTick()
+		return tea.Batch(tea.RequestBackgroundColor, clockTick())
 	}
-	return nil
+	return tea.RequestBackgroundColor
 }
 
 // Update handles all incoming messages and returns the updated model.
@@ -250,6 +272,10 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case WarningMsg:
 		m.warning = msg.Text
+		return m, nil
+
+	case tea.BackgroundColorMsg:
+		m.styles = newStyles(msg.IsDark())
 		return m, nil
 
 	case tea.WindowSizeMsg:
@@ -292,7 +318,15 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.PasteMsg:
+		// Pasting into the search prompt types the text; anywhere else a
+		// paste means nothing, as it did when it arrived as keys.
+		if m.searchMode && !m.helpVisible && !m.execVisible {
+			m.searchInput += msg.Content
+		}
+		return m, nil
+
+	case tea.KeyPressMsg:
 		if m.helpVisible {
 			return m.handleHelpKey(msg)
 		}
@@ -318,7 +352,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleNormalKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	m.searchError = ""
 	m.warning = ""
@@ -355,7 +389,7 @@ func (m Model) handleNormalKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "q", "ctrl+c":
 		return m, tea.Quit
 
-	case "right", "l", "n", " ", "enter", "pgdown", "down", "j":
+	case "right", "l", "n", "space", "enter", "pgdown", "down", "j":
 		m.pendingG = false
 		if m.numBuf == "" {
 			m = m.advance()
@@ -583,7 +617,7 @@ func (m Model) navigateTo(target int) Model {
 	return m
 }
 
-func (m Model) handleExecKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleExecKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
 		if m.execCancel != nil {
@@ -624,7 +658,7 @@ func (m Model) handleExecKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.execScroll > 0 {
 			m.execScroll--
 		}
-	case "pgdown", " ":
+	case "pgdown", "space":
 		m.execScroll += m.execBodyHeight()
 	case "pgup":
 		m = m.stopFollowing()
@@ -669,7 +703,7 @@ func (m Model) execMaxScroll() int {
 func (m Model) execBodyHeight() int {
 	// Terminal height, less the status bar, the panel border and padding,
 	// and the title and hint lines.
-	h := m.height - 1 - execBorderStyle.GetVerticalFrameSize() - 4
+	h := m.height - 1 - m.styles.execBorder.GetVerticalFrameSize() - 4
 	// The command shown above the output, and the blank line under it.
 	if n := len(m.execCommandLines()); n > 0 {
 		h -= n + 1
@@ -680,7 +714,7 @@ func (m Model) execBodyHeight() int {
 	return h
 }
 
-func (m Model) handleHelpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleHelpKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
 		return m, tea.Quit
@@ -690,7 +724,7 @@ func (m Model) handleHelpKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m Model) handleSearchInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) handleSearchInput(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	switch key {
 	case "enter":
@@ -756,15 +790,11 @@ func (m Model) handleSearchInput(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 
 	default:
-		// Match on the key type rather than its name: the previous string
-		// check appended key names like "up" or "tab" into the query.
-		switch msg.Type {
-		case tea.KeyRunes:
-			if !msg.Alt {
-				m.searchInput += string(msg.Runes)
-			}
-		case tea.KeySpace:
-			m.searchInput += " "
+		// Match on the text the key produces rather than its name: the
+		// previous string check appended key names like "up" or "tab" into
+		// the query. Space produces " ", so it is typed like any letter.
+		if msg.Text != "" && msg.Mod&(tea.ModAlt|tea.ModCtrl) == 0 {
+			m.searchInput += msg.Text
 		}
 	}
 
@@ -777,7 +807,10 @@ const overlayMargin = 2
 // overlay wraps body in the shared bordered panel used by the exec output and
 // help views.
 func (m Model) overlay(body string) string {
-	return execBorderStyle.Width(m.overlayInnerWidth()).Render(body)
+	// Width() is the whole block, border included, so the inner width is
+	// given back its border here.
+	border := m.styles.execBorder.GetHorizontalBorderSize()
+	return m.styles.execBorder.Width(m.overlayInnerWidth() + border).Render(body)
 }
 
 // overlayInnerWidth is the panel width inside its border, padding included.
@@ -789,9 +822,8 @@ func (m Model) overlayInnerWidth() int {
 	if panelW < 40 {
 		panelW = 40
 	}
-	// Width() is the padded content width, so only the border is subtracted.
-	// Deriving it from the style keeps this correct if the padding changes.
-	innerW := panelW - execBorderStyle.GetHorizontalBorderSize()
+	// Deriving the border from the style keeps this correct if it changes.
+	innerW := panelW - m.styles.execBorder.GetHorizontalBorderSize()
 	if innerW < 10 {
 		innerW = 10
 	}
@@ -800,7 +832,7 @@ func (m Model) overlayInnerWidth() int {
 
 // overlayTextWidth is how many cells of text fit on one line of the panel.
 func (m Model) overlayTextWidth() int {
-	w := m.overlayInnerWidth() - execBorderStyle.GetHorizontalPadding()
+	w := m.overlayInnerWidth() - m.styles.execBorder.GetHorizontalPadding()
 	if w < 1 {
 		w = 1
 	}
@@ -834,7 +866,7 @@ func (m Model) renderHelpOverlay() string {
 	}
 
 	var b strings.Builder
-	b.WriteString(execTitleStyle.Render("Keybindings"))
+	b.WriteString(m.styles.execTitle.Render("Keybindings"))
 	b.WriteString("\n\n")
 	for i, r := range rows {
 		if i > 0 {
@@ -842,10 +874,10 @@ func (m Model) renderHelpOverlay() string {
 		}
 		b.WriteString(r[0])
 		b.WriteString(strings.Repeat(" ", width-lipgloss.Width(r[0])+3))
-		b.WriteString(execDimStyle.Render(r[1]))
+		b.WriteString(m.styles.execDim.Render(r[1]))
 	}
 	b.WriteString("\n\n")
-	b.WriteString(execDimStyle.Render("press esc to dismiss"))
+	b.WriteString(m.styles.execDim.Render("press esc to dismiss"))
 	return m.overlay(b.String())
 }
 
@@ -874,7 +906,7 @@ func (m Model) execLines() []string {
 	var body string
 	switch {
 	case m.execRunning && m.execOutput == "":
-		body = execDimStyle.Render("Running...")
+		body = m.styles.execDim.Render("Running...")
 	case m.execRunning:
 		body = strings.TrimRight(m.execOutput, "\n")
 	case m.execErr != nil && m.execOutput == "":
@@ -882,7 +914,7 @@ func (m Model) execLines() []string {
 	default:
 		body = strings.TrimRight(m.execOutput, "\n")
 		if m.execErr != nil {
-			body += "\n\n" + execDimStyle.Render(m.execErr.Error())
+			body += "\n\n" + m.styles.execDim.Render(m.execErr.Error())
 		}
 	}
 	return strings.Split(ansi.Wrap(body, m.overlayTextWidth(), ""), "\n")
@@ -922,7 +954,7 @@ func (m Model) execCommandLines() []string {
 		out = append(out[:execCommandMaxLines-1], fmt.Sprintf("%s… %d more lines", rest, hidden))
 	}
 	for i := range out {
-		out[i] = execCommandStyle.Render(out[i])
+		out[i] = m.styles.execCommand.Render(out[i])
 	}
 	return out
 }
@@ -964,12 +996,12 @@ func (m Model) renderExecOverlay() string {
 		hints = append(hints, "esc to dismiss")
 	}
 
-	out := execTitleStyle.Render(title) + "\n\n"
+	out := m.styles.execTitle.Render(title) + "\n\n"
 	if cmd := m.execCommandLines(); len(cmd) > 0 {
 		out += strings.Join(cmd, "\n") + "\n\n"
 	}
 	out += strings.Join(lines, "\n") + "\n\n" +
-		execDimStyle.Render(strings.Join(hints, " · "))
+		m.styles.execDim.Render(strings.Join(hints, " · "))
 
 	return m.overlay(out)
 }
@@ -1127,9 +1159,17 @@ func markSelectedBlock(rendered string, blocks []parser.CodeBlock, selected int,
 	return strings.Join(lines, "\n")
 }
 
-// View renders the full terminal output. It is a pure function of model state
-// and must not mutate the receiver (value receiver by Bubble Tea convention).
-func (m Model) View() string {
+// View renders the full terminal output on the alternate screen. It is a pure
+// function of model state and must not mutate the receiver (value receiver by
+// Bubble Tea convention).
+func (m Model) View() tea.View {
+	v := tea.NewView(m.screen())
+	v.AltScreen = true
+	return v
+}
+
+// screen is the text of the full terminal output.
+func (m Model) screen() string {
 	if m.width == 0 || m.height == 0 {
 		return ""
 	}
@@ -1147,18 +1187,15 @@ func (m Model) View() string {
 	if t := m.timerText(time.Now()); t != "" {
 		leftParts = append(leftParts, t)
 	}
-	leftStatus := statusStyle.Render(strings.Join(leftParts, " - "))
+	leftStatus := m.styles.status.Render(strings.Join(leftParts, " - "))
 
 	var rightStatus string
 	if m.warning != "" {
-		rightStatus = warningStyle.Render(m.warning)
+		rightStatus = m.styles.warning.Render(m.warning)
 	} else if m.searchError != "" {
-		rightStatus = lipgloss.NewStyle().
-			Foreground(lipgloss.AdaptiveColor{Light: "#cc0000", Dark: "#ff6666"}).
-			Padding(0, 1).
-			Render(m.searchError)
+		rightStatus = m.styles.searchError.Render(m.searchError)
 	} else if m.searchMode {
-		rightStatus = statusStyle.Render(fmt.Sprintf("/%s", m.searchInput))
+		rightStatus = m.styles.status.Render(fmt.Sprintf("/%s", m.searchInput))
 	} else {
 		paging := fmt.Sprintf(m.meta.Paging, m.current+1, len(m.slides))
 		if len(m.slides) > 0 {
@@ -1169,12 +1206,12 @@ func (m Model) View() string {
 		if m.searchActive && len(m.searchResults) > 0 {
 			paging += fmt.Sprintf(" [%d/%d]", m.searchIdx+1, len(m.searchResults))
 		}
-		rightStatus = statusStyle.Render(paging)
+		rightStatus = m.styles.status.Render(paging)
 		// A slide that is cut off looks finished from the presenter's
 		// seat. Say so, rather than dropping its last rows unannounced.
 		if !m.execVisible && !m.helpVisible {
 			if cut := m.rowsCutOff(); cut > 0 {
-				rightStatus = warningStyle.Render(plural(cut, "row")+" cut off") + rightStatus
+				rightStatus = m.styles.warning.Render(plural(cut, "row")+" cut off") + rightStatus
 			}
 		}
 	}

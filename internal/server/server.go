@@ -13,13 +13,12 @@ import (
 	"syscall"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/ssh"
-	"github.com/charmbracelet/wish"
-	bm "github.com/charmbracelet/wish/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/ssh"
+	"charm.land/wish/v2"
+	bm "charm.land/wish/v2/bubbletea"
 	"github.com/kontrolplane/lekture/internal/deck"
 	"github.com/kontrolplane/lekture/internal/model"
-	"github.com/muesli/termenv"
 )
 
 const (
@@ -104,16 +103,15 @@ func Serve(d *deck.Deck, host string, port int, allowExec bool) error {
 	live := &current{d: d}
 	conns := newSessions()
 
-	handler := func(s ssh.Session) (tea.Model, []tea.ProgramOption) {
+	handler := func(s ssh.Session) tea.Model {
 		pty, _, ok := s.Pty()
 		if !ok {
-			return nil, nil
+			return nil
 		}
 		cur := live.get()
-		mdl := model.New(cur.Slides, cur.BaseDir, cur.Meta).
+		return model.New(cur.Slides, cur.BaseDir, cur.Meta).
 			WithExec(allowExec).
 			WithSize(pty.Window.Width, pty.Window.Height)
-		return mdl, []tea.ProgramOption{tea.WithAltScreen()}
 	}
 
 	srv, err := wish.NewServer(
@@ -123,18 +121,21 @@ func Serve(d *deck.Deck, host string, port int, allowExec bool) error {
 		wish.WithMaxTimeout(maxTimeout),
 		wish.WithMiddleware(
 			bm.MiddlewareWithProgramHandler(func(s ssh.Session) *tea.Program {
-				m, opts := handler(s)
+				m := handler(s)
 				if m == nil {
 					return nil
 				}
-				p := tea.NewProgram(m, append(opts, tea.WithOutput(s), tea.WithInput(s))...)
+				// MakeOptions wires the session up as input and output and
+				// passes the client's environment, so colors are matched to
+				// the client's terminal rather than the server's.
+				p := tea.NewProgram(m, bm.MakeOptions(s)...)
 				conns.add(p)
 				go func() {
 					<-s.Context().Done()
 					conns.remove(p)
 				}()
 				return p
-			}, termenv.ANSI256),
+			}),
 		),
 	)
 	if err != nil {
