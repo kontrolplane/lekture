@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 
 	xansi "github.com/charmbracelet/x/ansi"
 
@@ -226,7 +227,11 @@ func (r *Renderer) RenderStep(slide parser.Slide, step int) (string, error) {
 	}
 
 	output = hardWrap(output, contentWidth)
-	output = strings.TrimSpace(output)
+	// Drop the empty lines glamour puts around the document, but not the
+	// spaces that start the first line: they are its left margin, and
+	// trimming them would pull a slide's opening heading out of line with
+	// the text under it.
+	output = strings.TrimRightFunc(strings.TrimLeft(output, "\n"), unicode.IsSpace)
 
 	r.mu.Lock()
 	r.cache[key] = output
